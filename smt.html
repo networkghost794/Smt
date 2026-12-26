@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DNI-Ω Secret Translator</title>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:#0d1110;color:#e8e3d3;font:16px/1.5 system-ui,sans-serif}
+main{max-width:640px;margin:auto;padding:20px 16px 40px}
+h1{font:600 30px Georgia,serif;color:#d6b45a;margin:0}
+p{color:#9ea79f;margin:4px 0 0}
+label{display:block;margin:18px 0 6px;font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:#9ea79f}
+input,textarea,button{font:inherit;width:100%;border-radius:8px;border:1px solid #34403a;background:#151b19;color:inherit;padding:12px}
+textarea{min-height:150px;resize:vertical}
+.row{display:flex;gap:8px;margin-top:10px}
+button{cursor:pointer;font-weight:600}
+button.go{background:#d6b45a;border-color:#d6b45a;color:#14130d}
+:focus-visible{outline:2px solid #d6b45a;outline-offset:2px}
+#out{word-break:break-all}
+#msg{min-height:24px;margin-top:10px;color:#e7a06b}
+</style>
+</head>
+<body>
+<main>
+<h1>DNI-Ω</h1>
+<p>Secret translator. Messages are never saved or sent anywhere.</p>
+<div id="setup" hidden>
+<p>This page has no key yet. If someone sent you a private link, open that exact link instead.</p>
+<div class="row"><button class="go" id="new">Create our private link</button></div>
+</div>
+<div id="app" hidden>
+<label for="in">Message</label>
+<textarea id="in" placeholder="Type English, or paste a coded message"></textarea>
+<div class="row"><button class="go" id="enc">Encode</button><button class="go" id="dec">Decode</button></div>
+<label for="out">Result</label>
+<textarea id="out" readonly></textarea>
+<div class="row"><button id="copy">Copy result</button><button id="wipe">Clear</button></div>
+<div class="row"><button id="share">Copy private link</button></div>
+</div>
+<div id="msg" role="status"></div>
+</main>
+<script>
+const ABC=[..."ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩαβγδεζηθικλμνξοπρστυφχψωÞÐÆŒǷȜϚϜϞϠþðæœƿȝ"];
+const $=id=>document.getElementById(id), te=new TextEncoder();
+const say=t=>$("msg").textContent=t;
+function toGlyphs(bytes){
+  let bits=0,n=0,s="";
+  for(const b of bytes){bits=(bits<<8)|b;n+=8;while(n>=6){n-=6;s+=ABC[(bits>>n)&63]}bits&=(1<<n)-1}
+  if(n)s+=ABC[(bits<<(6-n))&63];
+  return s;
+}
+function fromGlyphs(text){
+  let bits=0,n=0;const out=[];
+  for(const c of text.replace(/\s/g,"")){
+    const v=ABC.indexOf(c);if(v<0)throw Error("bad");
+    bits=(bits<<6)|v;n+=6;
+    if(n>=8){n-=8;out.push((bits>>n)&255);bits&=(1<<n)-1}
+  }
+  return new Uint8Array(out);
+}
+const raw=location.hash.slice(1);
+let key=null;
+async function loadKey(k){
+  const bytes=Uint8Array.from(atob(k.replace(/-/g,"+").replace(/_/g,"/")),c=>c.charCodeAt(0));
+  if(bytes.length!==32)throw Error("bad");
+  return crypto.subtle.importKey("raw",bytes,"AES-GCM",false,["encrypt","decrypt"]);
+}
+const newKey=()=>btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=/g,"");
+async function encode(text,k){
+  const iv=crypto.getRandomValues(new Uint8Array(12));
+  const ct=new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv},k,te.encode(text)));
+  return toGlyphs(new Uint8Array([...iv,...ct]));
+}
+async function decode(code,k){
+  const d=fromGlyphs(code);
+  return new TextDecoder().decode(await crypto.subtle.decrypt({name:"AES-GCM",iv:d.slice(0,12)},k,d.slice(12)));
+}
+async function run(mode){
+  const text=$("in").value;$("out").value="";
+  if(!text.trim())return say("Enter a message first.");
+  try{$("out").value=await (mode==="enc"?encode:decode)(text,key);say(mode==="enc"?"Encoded.":"Decoded.")}
+  catch(e){say(mode==="enc"?"Could not encode.":"Cannot decode. Check that you both use the same link and copied the whole message.")}
+}
+async function copy(t,done){try{await navigator.clipboard.writeText(t);say(done)}catch(e){say("Copying is blocked here. Select and copy it yourself.")}}
+$("enc").onclick=()=>run("enc");
+$("dec").onclick=()=>run("dec");
+$("copy").onclick=()=>$("out").value?copy($("out").value,"Copied."):say("Nothing to copy yet.");
+$("share").onclick=()=>copy(location.href,"Private link copied. Only give it to your friend.");
+$("wipe").onclick=()=>{$("in").value=$("out").value="";say("Cleared.")};
+$("new").onclick=()=>{location.hash=newKey();location.reload()};
+addEventListener("hashchange",()=>location.reload());
+loadKey(raw).then(k=>{key=k;$("app").hidden=false},()=>{$("setup").hidden=false});
+</script>
+</body>
+</html>
